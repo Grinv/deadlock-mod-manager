@@ -21,7 +21,20 @@
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", ".env*"],
-      "outputs": ["dist/**", ".next/**", "!.next/cache/**"]
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/cache/**",
+        "target/release/lib*.so",
+        "target/release/lib*.dylib",
+        "target/release/*.dll"
+      ]
+    },
+    "@deadlock-mods/kv-parser#test": {
+      "dependsOn": ["^build", "build"]
+    },
+    "@deadlock-mods/vpk-parser#test": {
+      "dependsOn": ["^build", "build"]
     },
     "@deadlock-mods/desktop#build": {
       "dependsOn": ["^build"],
