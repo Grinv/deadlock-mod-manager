@@ -72,14 +72,10 @@ pnpmfileChecksum: sha256-BbUkUXzfyvNH8xLJeUfLYAuuFTXvHrHePR0/rj/euPQ=
 importers:
 
   .:
-    dependencies:
+    devDependencies:
       '@changesets/cli':
         specifier: ^2.30.0
         version: 2.30.0(@types/node@22.19.15)
-      node-gyp:
-        specifier: 12.1.0
-        version: 12.1.0(supports-color@8.1.1)
-    devDependencies:
       '@deadlock-mods/oxlint-plugins':
         specifier: workspace:*
         version: link:tools/oxlint-plugins
@@ -101,6 +97,9 @@ importers:
       lefthook:
         specifier: ^1.13.6
         version: 1.13.6
+      node-gyp:
+        specifier: 12.1.0
+        version: 12.1.0(supports-color@8.1.1)
       oxfmt:
         specifier: 0.50.0
         version: 0.50.0

@@ -1,98 +1,56 @@
-FROM oven/bun:1.4.5 AS builder
+# Build from the repository root: docker build -f apps/api/Dockerfile .
 
-WORKDIR /usr/src/app
+ARG BUN_VERSION=1.4.5
+ARG NODE_VERSION=26.13.1
+ARG PNPM_VERSION=12.26.0
+ARG TURBO_VERSION=2.11.7
 
-# Install system dependencies for building
+FROM oven/bun:${BUN_VERSION} AS prune
+ARG TURBO_VERSION
+WORKDIR /repo
+COPY . .
+RUN bunx turbo@${TURBO_VERSION} prune @deadlock-mods/api --docker --out-dir /out
+
+# The parser libraries the API loads through bun:ffi, built on the runtime
+# image's Debian release so they link against the same glibc.
+FROM rust:1-slim-trixie AS native
+WORKDIR /src
+COPY --from=prune /out/full/packages/vpk-parser ./vpk-parser
+COPY --from=prune /out/full/packages/kv-parser ./kv-parser
+RUN cargo build --release --locked --manifest-path vpk-parser/Cargo.toml && \
+    cargo build --release --locked --manifest-path kv-parser/Cargo.toml
+
+# The full lockfile, because the lockfile turbo prune (2.11) writes drops
+# pnpm settings turbo does not know.
+FROM node:${NODE_VERSION}-trixie-slim AS deps
+ARG PNPM_VERSION
+RUN npm install -g pnpm@${PNPM_VERSION}
+WORKDIR /app
+COPY --from=prune /out/json/ ./
+COPY pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.mjs ./
+# The root postinstall runs this script; it does nothing without .agents.
+COPY scripts/link-claude-skills.mjs ./scripts/
+RUN pnpm install --frozen-lockfile --prod --filter @deadlock-mods/api...
+
+FROM deps AS app
+COPY --from=prune /out/full/ ./
+COPY --from=native /src/vpk-parser/target/release/libvpk_parser.so ./packages/vpk-parser/target/release/
+COPY --from=native /src/kv-parser/target/release/libkv_parser.so ./packages/kv-parser/target/release/
+
+FROM oven/bun:${BUN_VERSION}-slim AS runtime
+
 RUN apt-get -y update && \
-    apt-get -y install curl libatomic1 build-essential && \
+    apt-get -y install --no-install-recommends curl libatomic1 && \
     rm -rf /var/lib/apt/lists/*
 
-# Install Rust toolchain
-RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y
-ENV PATH="/root/.cargo/bin:${PATH}"
+RUN groupadd -r appuser && useradd -r -m -g appuser appuser
 
-# Install Node.js and pnpm
-ARG NODE_VERSION=26.13.1
-RUN curl -L https://raw.githubusercontent.com/tj/n/master/bin/n -o n && \
-    bash n $NODE_VERSION && \
-    rm n && \
-    npm install -g n pnpm@12.26.0
+COPY --from=app --chown=appuser:appuser /app /usr/src/app
 
-# Copy package configuration files
-COPY package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.mjs turbo.json ./
-
-# Copy all source code (monorepo structure requires all packages for dependency resolution)
-COPY packages ./packages
-COPY tools ./tools
-COPY scripts ./scripts
-COPY apps/api ./apps/api
-
-RUN pnpm install --frozen-lockfile
-
-# Generate TypeScript types from Rust
-RUN cd packages/vpk-parser && \
-    pnpm run generate-types && \
-    cd ../..
-
-RUN cd packages/kv-parser && \
-    pnpm run generate-types && \
-    cd ../..
-
-# Build Rust FFI libraries
-RUN cd packages/vpk-parser && \
-    cargo build --release && \
-    cd ../..
-
-RUN cd packages/kv-parser && \
-    cargo build --release && \
-    cd ../..
-
-# Runtime stage - Minimal image with only runtime dependencies
-FROM oven/bun:1.4.5-slim AS runtime
-
-# Create non-root user first
-RUN groupadd -r appuser && useradd -r -g appuser appuser
-
-# Create app directory and pnpm directories with correct ownership from the start
-RUN mkdir -p /usr/src/app && chown appuser:appuser /usr/src/app && \
-    mkdir -p /home/appuser/.local/share/pnpm && \
-    chown -R appuser:appuser /home/appuser
-
-WORKDIR /usr/src/app
-
-# Install only runtime system dependencies
-RUN apt-get -y update && \
-    apt-get -y install curl libatomic1 && \
-    rm -rf /var/lib/apt/lists/*
-
-# Install Node.js and pnpm (needed for runtime)
-ARG NODE_VERSION=26.13.1
-RUN curl -L https://raw.githubusercontent.com/tj/n/master/bin/n -o n && \
-    bash n $NODE_VERSION && \
-    rm n && \
-    npm install -g n pnpm@12.26.0
-
-# Switch to non-root user before copying files
 USER appuser
-
-# Set pnpm home directory to ensure proper permissions
-ENV PNPM_HOME="/home/appuser/.local/share/pnpm"
-ENV PATH="$PNPM_HOME:$PATH"
-
-# Copy package files with correct ownership
-COPY --chown=appuser:appuser package.json pnpm-lock.yaml pnpm-workspace.yaml .pnpmfile.mjs turbo.json ./
-
-# Copy built application and dependencies from builder stage with correct ownership
-COPY --chown=appuser:appuser --from=builder /usr/src/app/packages ./packages
-COPY --chown=appuser:appuser --from=builder /usr/src/app/tools ./tools
-COPY --chown=appuser:appuser --from=builder /usr/src/app/scripts ./scripts
-COPY --chown=appuser:appuser --from=builder /usr/src/app/apps/api ./apps/api
-
-RUN pnpm install --frozen-lockfile --prod
+WORKDIR /usr/src/app/apps/api
 
 EXPOSE 9000
-
-WORKDIR /usr/src/app/apps/api
 
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
   CMD curl -f http://localhost:9000/health/live || exit 1
@@ -100,4 +58,5 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
 ARG COMMIT_SHA
 ENV COMMIT_SHA=$COMMIT_SHA
 
-ENTRYPOINT [ "pnpm", "start" ]
+# The worker runs this image with `bun run start:worker` (infrastructure/values.yaml).
+ENTRYPOINT [ "bun", "run", "start" ]

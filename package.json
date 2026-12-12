@@ -64,11 +64,8 @@
     "changeset:check": "node scripts/check-changesets.mjs",
     "knip:baseline": "node scripts/check-knip.mjs --update-baseline"
   },
-  "dependencies": {
-    "@changesets/cli": "^2.30.0",
-    "node-gyp": "12.1.0"
-  },
   "devDependencies": {
+    "@changesets/cli": "^2.30.0",
     "@deadlock-mods/oxlint-plugins": "workspace:*",
     "@types/bun": "1.4.5",
     "cross-env": "^10.1.0",
