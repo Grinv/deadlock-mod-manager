@@ -74,6 +74,11 @@ async function toolchainFixture() {
     join(root, ".github", "workflows", "ci.yml"),
     'env:\n  NODE_VERSION: "24.8.0"\nsteps:\n  - bun-version: "1.4.2"\n',
   );
+  await mkdir(join(root, "apps", "api"), { recursive: true });
+  await writeFile(
+    join(root, "apps", "api", "Dockerfile"),
+    "ARG BUN_VERSION=1.4.2\nARG NODE_VERSION=24.8.0\nARG PNPM_VERSION=11.18.0\nFROM oven/bun:1.4.2-slim\n",
+  );
   return root;
 }
 
@@ -92,6 +97,17 @@ test("rejects a mismatched CI runtime", async () => {
     'NODE_VERSION: "22.0.0"\nbun-version: latest\n',
   );
   await expect(checkToolchain(root)).rejects.toThrow("CI Node version differs");
+});
+
+test("rejects a Dockerfile that pins another Bun", async () => {
+  const root = await toolchainFixture();
+  await writeFile(
+    join(root, "apps", "api", "Dockerfile"),
+    "FROM oven/bun:1.4.1-slim\n",
+  );
+  await expect(checkToolchain(root)).rejects.toThrow(
+    "apps/api/Dockerfile Bun version differs",
+  );
 });
 
 test("rejects unpinned package managers and malformed runtime pins", async () => {

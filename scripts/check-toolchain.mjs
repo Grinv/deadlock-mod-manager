@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -33,8 +33,34 @@ export async function checkToolchain(workspace = root) {
   const ciBun = [...ci.matchAll(/bun-version:\s*["']?([^\s"'#]+)/g)];
   if (ciBun.length === 0 || ciBun.some((match) => match[1] !== bun))
     errors.push("CI Bun versions differ from .bun-version");
+  const pnpm = pkg.packageManager?.split("+")[0];
+  const turbo = pkg.devDependencies?.turbo?.replace(/^[~^]/, "");
+  const apps = await readdir(join(workspace, "apps"), { withFileTypes: true });
+  for (const app of apps.filter((entry) => entry.isDirectory())) {
+    const dockerfile = `apps/${app.name}/Dockerfile`;
+    const text = await read(dockerfile).catch((error) => {
+      if (error.code === "ENOENT") return "";
+      throw error;
+    });
+    for (const [label, expected, pattern] of [
+      ["Bun", bun, /(?:oven\/bun:|ARG BUN_VERSION=)(\d[^\s-]*)/g],
+      ["Node", node, /ARG NODE_VERSION=(\S+)/g],
+      [
+        "pnpm",
+        pnpm?.replace("pnpm@", ""),
+        /(?:pnpm@|ARG PNPM_VERSION=)(\d\S*)/g,
+      ],
+      ["turbo", turbo, /ARG TURBO_VERSION=(\S+)/g],
+    ]) {
+      for (const match of text.matchAll(pattern))
+        if (match[1] !== expected)
+          errors.push(
+            `${dockerfile} ${label} version differs: ${match[1]}, expected ${expected}`,
+          );
+    }
+  }
   if (errors.length) throw new Error(errors.join("\n"));
-  return { node, bun, pnpm: pkg.packageManager.split("+")[0] };
+  return { node, bun, pnpm };
 }
 
 if (
