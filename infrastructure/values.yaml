@@ -65,7 +65,7 @@ deployments:
 
   worker:
     image: stormix/deadlock-mods-api:latest
-    command: pnpm start:worker
+    command: bun run start:worker
     # The cron queue has one effective job and the mod sync takes a Postgres lock,
     # so a second consumer only idles.
     replicas: 1
